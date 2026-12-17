@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transip-ddns"
+dynamic = ["version"]
+description = "Dynamic DNS updater for TransIP A records"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "cryptography==51.0.1",
+    "python-transip==0.6.0",
+    "requests==2.34.2",
+]
+
+[project.urls]
+Repository = "https://github.com/frankforpresident/transip-dynamic-dns"
+
+[project.scripts]
+transip-ddns = "transip_ddns.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "transip_ddns.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["transip_ddns*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = ["-q"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["transip_ddns"]
+force-sort-within-sections = true

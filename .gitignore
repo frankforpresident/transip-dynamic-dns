@@ -1,3 +1,12 @@
-secrets/
+secrets/*
+!secrets/private.key.example
 data/config.json
 __pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.coverage

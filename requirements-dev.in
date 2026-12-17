@@ -1,0 +1,4 @@
+-c requirements.txt
+-r requirements.in
+pytest==9.2.0
+ruff==0.17.6

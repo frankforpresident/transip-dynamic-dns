@@ -1,0 +1,3 @@
+cryptography==51.0.1
+python-transip==0.6.0
+requests==2.34.2

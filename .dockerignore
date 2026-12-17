@@ -18,4 +18,6 @@ docker-compose.yml
 AGENTS.md
 CHANGELOG.md
 README.md
+requirements.in
+requirements-dev.in
 requirements-dev.txt

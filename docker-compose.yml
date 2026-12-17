@@ -4,6 +4,9 @@ services:
     container_name: transip-dynamic-dns
     restart: unless-stopped
     read_only: true
+    # If ./secrets/private.key is mode 0600 owned by your host user,
+    # uncomment and set your literal `id -u` and `id -g` values:
+    # user: "1000:1000"
     command: ["--interval", "60"]
     volumes:
       - ./data/config.json:/data/config.json:ro

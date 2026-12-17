@@ -6,6 +6,7 @@ Dynamic DNS updater that checks the current public IPv4 address and updates matc
 
 - `transip_ddns/`: Python package (`__init__.py` holds `__version__`, `__main__.py`, `cli.py`, `config.py`, `updater.py`).
 - `tests/`: pytest suite with all network and TransIP calls mocked.
+- `docs/`: reference documentation (`configuration.md`, `examples.md`, `troubleshooting.md`, `migration-v2.md`).
 - `requirements.in`, `requirements-dev.in`: direct dependency sources; `requirements.txt`, `requirements-dev.txt`: full hashed lockfiles compiled with `pip-tools`.
 - `Dockerfile`, `.dockerignore`, `docker-compose.yml`: multi-stage slim image running as UID/GID 65532 (works under any UID) with a read-only root filesystem.
 - `.github/workflows/ci.yml`: lint, test, multi-arch Docker build (`linux/amd64,linux/arm64`), and read-only `--version` smoke check on PRs and pushes to `master`.

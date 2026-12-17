@@ -10,9 +10,10 @@ Runs as a one-shot command by default (well suited for Kubernetes `CronJob` or s
 
 - Updates one or more TransIP domains and `A` records in a single run
 - Supports TransIP global API tokens (`globalKey: true`) so updates keep working after your public IP changes
-- Validates WAN responses as IPv4 before touching DNS, with HTTP timeouts
+- Validates WAN responses as public IPv4 addresses (bounded response size, redirects disabled, HTTP/socket timeouts) before touching DNS
+- Fails cleanly when a configured `A` record is missing at TransIP or when no `A` records are checked
 - Clean exit codes and single-line errors on stderr (full tracebacks with `--debug`)
-- Non-root (`65532:65532`), read-only container image published to GitHub Container Registry (`linux/amd64`, `linux/arm64`)
+- Non-root (`65532:65532`, works under any UID), read-only container image published to GitHub Container Registry (`linux/amd64`, `linux/arm64`)
 
 ## Configuration
 
@@ -57,10 +58,16 @@ Copy `data/config-example.json` to `data/config.json` and fill in your TransIP d
 | `domainsToCheck.domains[].domain` | string | yes | - | Domain name (for example `example.com`) |
 | `domainsToCheck.domains[].dnsEntries` | array | yes | - | List of DNS entries to check (at least one) |
 | `domainsToCheck.domains[].dnsEntries[].name` | string | yes | - | Record name (for example `@`, `home`) |
-| `domainsToCheck.domains[].dnsEntries[].type` | string | yes | - | Record type; only `A` records are updated, other types are skipped |
-| `wanCheckURL` | string | no | `https://icanhazip.com` | HTTP(S) endpoint returning the current public IPv4 address as plain text |
+| `domainsToCheck.domains[].dnsEntries[].type` | string | yes | - | Record type; only `A` records are updated, other types are skipped (at least one `A` record must be checked) |
+| `wanCheckURL` | string | no | `https://icanhazip.com` | HTTPS endpoint returning the current public IPv4 address as plain text (at most 256 bytes, redirects rejected; `http://` prints a warning on stderr) |
 
 Legacy configuration keys such as `logLocation`, `logLevel`, and `dnsCheckInterval` are accepted and ignored so existing v2 configuration files continue to load.
+
+### Safety and timeouts
+
+- WAN IP responses are streamed with a 256-byte cap, redirects are disabled (`allow_redirects=False`), and the response must parse as a public global non-multicast IPv4 address (private, loopback, link-local, CGNAT, multicast, reserved, and documentation ranges are rejected).
+- WAN lookups use a 15-second HTTP timeout. A 30-second default socket timeout (`socket.setdefaulttimeout`) is also applied for the duration of the process so TransIP API calls via `python-transip` cannot hang indefinitely.
+- Every configured `A` entry must match an existing `A` record at TransIP, and at least one `A` record must be checked per run; otherwise the run fails with exit code `1`.
 
 ### Using `globalKey` with dynamic public IPs
 
@@ -96,11 +103,11 @@ options:
 
 In one-shot mode (the default):
 
-- `0`: DNS records are already up to date or were updated successfully
-- `1`: Runtime error (WAN lookup failure, invalid IPv4 response, or TransIP API error including HTTP 401)
-- `2`: Missing or invalid configuration, unreadable private key file, or invalid CLI arguments
+- `0`: All configured `A` records were checked and are already up to date or were updated successfully
+- `1`: Runtime error (WAN lookup failure, redirect, oversized/non-public/invalid WAN answer, TransIP API error including HTTP 401, missing configured `A` record at TransIP, or zero `A` records checked)
+- `2`: Missing, non-UTF-8, or invalid configuration, missing/unreadable/non-UTF-8/empty private key file, or invalid CLI arguments
 
-In loop mode (`--interval`), invalid configuration still exits immediately with `2`; runtime errors during a check are logged to stderr and the loop continues on the next interval.
+In loop mode (`--interval`), configuration and key files are loaded once at startup (restart the container after changing either file). Invalid configuration still exits immediately with `2`; runtime errors during a check are logged to stderr and the loop continues on the next interval.
 
 ## Docker
 
@@ -128,7 +135,7 @@ docker run -d --name transip-dynamic-dns --restart unless-stopped --read-only \
   ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0 --interval 60
 ```
 
-Make sure the mounted config and private key files are readable by UID/GID `65532`.
+The container defaults to UID/GID `65532` and works under any UID. If your host private key is mode `0600` owned by your user, pass `--user "$(id -u):$(id -g)"` to `docker run` (or set `user: "${UID:-1000}:${GID:-1000}"` in `docker-compose.yml`) so the container can read the key without loosening host permissions.
 
 ### Docker Compose
 
@@ -148,9 +155,11 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
+      activeDeadlineSeconds: 120
+      backoffLimit: 0
       template:
         spec:
-          restartPolicy: OnFailure
+          restartPolicy: Never
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
@@ -187,7 +196,7 @@ Store `config.json` (with `"privateKeyPath": "/secrets/private.key"` and `"domai
 
 ```sh
 python -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pip install --require-hashes -r requirements-dev.txt
 .venv/bin/python -m transip_ddns --config data/config.json
 ```
 
@@ -199,11 +208,26 @@ Run checks:
 .venv/bin/pytest
 ```
 
+## Releases
+
+1. Bump `__version__` in `transip_ddns/__init__.py` and add an entry to `CHANGELOG.md`.
+2. Merge to `master` and push an annotated or lightweight tag `vX.Y.Z` pointing to a commit on `master`.
+3. The Release workflow verifies the tag matches `__version__` and is on `master`, runs lint, tests, and image smoke checks, pushes `ghcr.io/frankforpresident/transip-dynamic-dns` with tags `vX.Y.Z`, `X.Y.Z`, and `X.Y` for `linux/amd64` and `linux/arm64`, and verifies `--version` on both platforms.
+4. **First release**: in GitHub Packages, set the `transip-dynamic-dns` package visibility to **public**, then verify anonymous pulls work for both platforms:
+
+```sh
+docker pull --platform linux/amd64 ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
+docker pull --platform linux/arm64 ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
+```
+
+Prefer cutting a new patch version (`vX.Y.(Z+1)`) over deleting or re-pushing an existing tag.
+
 ## Migrating from v2
 
 - **Image registry**: switch from `frankforpresident/transip-dynamic-dns` on Docker Hub to `ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0`.
 - **Execution mode**: v3 runs once and exits by default. To keep the v2 hourly loop behavior, pass `--interval 60`.
+- **Loop mode behavior**: config and private key files are read once at startup (restart the container after changing config or key). Runtime errors are logged to stderr and the loop continues instead of stopping the container.
 - **Removed `schedule`**: the `schedule` dependency has been removed; `--interval` uses a simple sleep loop.
 - **Entry point**: `transip-ddns.py` was replaced by the `transip_ddns` package (`python -m transip_ddns`).
-- **Config file**: v2 configs continue to work (`logLocation` and other old keys are ignored). Optionally add `"globalKey": true` under `transip` for non-whitelisted API key pairs.
-- **Container security**: the container now runs as UID/GID `65532` and writes nothing to disk, so mount volumes read-only (`:ro`) and ensure the key file is readable by UID `65532`.
+- **Config file**: v2 configs continue to work (`logLocation` and other old keys are ignored). Switch `wanCheckURL` from `http://` to `https://icanhazip.com` (`http://` prints a warning on stderr). Optionally add `"globalKey": true` under `transip` for non-whitelisted API key pairs.
+- **Container user and key permissions**: the container now runs as UID/GID `65532` with no filesystem writes needed. Mount volumes read-only (`:ro`). If your host key file is mode `0600` (for example `~/.ssh/id_rsa.transip`), run the container with `--user "$(id -u):$(id -g)"` (or `user: "${UID:-1000}:${GID:-1000}"` in Compose) so the container can read it without changing file permissions.

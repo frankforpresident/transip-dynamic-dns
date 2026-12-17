@@ -66,8 +66,8 @@ Legacy configuration keys such as `logLocation`, `logLevel`, and `dnsCheckInterv
 ### Safety and timeouts
 
 - WAN IP responses are streamed with a 256-byte cap, redirects are disabled (`allow_redirects=False`), and the response must parse as a public global non-multicast IPv4 address (private, loopback, link-local, CGNAT, multicast, reserved, and documentation ranges are rejected).
-- WAN lookups use a 15-second HTTP timeout. A 30-second default socket timeout (`socket.setdefaulttimeout`) is also applied for the duration of the process so TransIP API calls via `python-transip` cannot hang indefinitely.
-- Every configured `A` entry must match an existing `A` record at TransIP, and at least one `A` record must be checked per run; otherwise the run fails with exit code `1`.
+- WAN lookups use a 15-second HTTP timeout. TransIP authentication and API requests use a 30-second HTTP timeout (connect and read) enforced via a custom `requests` `HTTPAdapter` mounted on the `python-transip` session before authentication so calls cannot hang indefinitely.
+- All configured domains and entries are processed in a run even if one fails. Every configured `A` entry must match an existing `A` record at TransIP, and at least one `A` record must be checked per run; if any domain or entry fails, the run updates everything else it can and then exits with code `1` reporting all errors on stderr.
 
 ### Using `globalKey` with dynamic public IPs
 

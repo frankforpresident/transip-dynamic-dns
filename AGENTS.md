@@ -29,20 +29,21 @@ docker build -t transip-ddns:test .
 actionlint
 ```
 
-Re-lock dependencies after editing `requirements.in` or `requirements-dev.in` (using a 7-day cooldown):
+Re-lock dependencies with Python 3.13 (matching CI and the container image) after editing `requirements.in` or `requirements-dev.in` (using a 7-day cooldown):
 
 ```sh
-.venv/bin/pip install pip-tools==7.7.0
-.venv/bin/pip-compile --generate-hashes --strip-extras --no-emit-index-url --pip-args='--uploaded-prior-to=P7D' requirements.in
-.venv/bin/pip-compile --generate-hashes --strip-extras --no-emit-index-url --pip-args='--uploaded-prior-to=P7D' requirements-dev.in
+python3.13 -m venv .venv-lock
+.venv-lock/bin/pip install pip-tools==7.7.0
+.venv-lock/bin/pip-compile --generate-hashes --strip-extras --no-emit-index-url --pip-args='--uploaded-prior-to=P7D' requirements.in
+.venv-lock/bin/pip-compile --generate-hashes --strip-extras --no-emit-index-url --pip-args='--uploaded-prior-to=P7D' requirements-dev.in
 ```
 
 ## Conventions
 
 - Python 3.11+ with type annotations; lint and format with `ruff` (configured in `pyproject.toml`).
 - WAN lookup safety: stream response with a 256-byte cap, disable redirects (`allow_redirects=False`), warn on stderr for `http://`, and require a public global non-multicast IPv4 (`ipaddress.IPv4Address`, `is_global` and not `is_multicast`) before any DNS call.
-- Timeouts: 15s HTTP timeout on WAN requests and a 30s default socket timeout (`socket.setdefaulttimeout`) so `python-transip` calls cannot hang indefinitely.
-- Update only `A` records whose content differs, preserving `name`, `type`, and `expire`. Fetch each domain once per run. Fail (exit 1) if a configured `A` entry has no matching record at TransIP or if zero `A` records were checked.
+- Timeouts: 15s HTTP timeout on WAN requests and a 30s HTTP timeout enforced on every TransIP auth and API request via a `requests.adapters.HTTPAdapter` subclass mounted on the client session before auth (`_TimedTransIP`).
+- Update only `A` records whose content differs, preserving `name`, `type`, and `expire`. Fetch each domain once per run. Process all configured domains and entries before failing (exit 1) if any domain/entry errored, any configured `A` entry had no matching record at TransIP, or zero `A` records were checked.
 - Print normal progress to stdout (unbuffered) and errors as a single line on stderr (tracebacks only with `--debug`).
 - Preserve exit codes: `0` ok, `1` runtime/API/WAN/missing-record error, `2` missing, non-UTF-8, or invalid config/key/CLI usage.
 - Keep the container working with `--read-only` and `--user 65532:65532` (or any arbitrary UID): never write to disk at runtime.

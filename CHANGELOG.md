@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `transip.globalKey` boolean configuration option (default `false`) to request any-IP TransIP API tokens (`global_key=True`).
 - CLI flags: `--config`, `--interval`, `--debug`, `--version`, `--help`.
 - Structured exit codes (`0` success, `1` runtime error, `2` configuration error) with single-line stderr errors (tracebacks with `--debug`).
-- Strict public IPv4 validation (`is_global` and non-multicast), 256-byte streaming response cap, disabled redirects, `http://` warning, 15s WAN HTTP timeout, and 30s default socket timeout covering TransIP API calls.
+- Strict public IPv4 validation (`is_global` and non-multicast), 256-byte streaming response cap, disabled redirects, `http://` warning, 15s WAN HTTP timeout, and 30s HTTP timeout enforced on every TransIP auth and API request via a session `HTTPAdapter`.
+- Partial-failure resilience: all configured domains and entries are processed before failing with exit code `1` when one domain or entry errors.
 - Full SHA-256 hashed dependency locking (`requirements.in`/`requirements.txt`, `requirements-dev.in`/`requirements-dev.txt`), unit tests with `pytest`, linting/formatting with `ruff`, GitHub Actions CI and multi-arch GHCR release workflows, and Dependabot configuration with 7-day cooldown.
 
 ### Fixed

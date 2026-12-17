@@ -4,7 +4,6 @@ import argparse
 from collections.abc import Sequence
 import math
 import os
-import socket
 import sys
 import time
 import traceback
@@ -22,7 +21,6 @@ from transip_ddns.updater import UpdaterError, update_dns
 EXIT_OK = 0
 EXIT_RUNTIME_ERROR = 1
 EXIT_CONFIG_ERROR = 2
-DEFAULT_SOCKET_TIMEOUT = 30.0
 
 
 def _positive_minutes(value: str) -> float:
@@ -103,26 +101,21 @@ def main(
         _report_error(exc, debug=args.debug, err=stderr)
         return EXIT_CONFIG_ERROR
 
-    previous_timeout = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(DEFAULT_SOCKET_TIMEOUT)
+    if args.interval is None:
+        try:
+            update_dns(config, out=stdout, err=stderr)
+        except (UpdaterError, Exception) as exc:
+            _report_error(exc, debug=args.debug, err=stderr)
+            return EXIT_RUNTIME_ERROR
+        return EXIT_OK
+
+    sleep_seconds = args.interval * 60.0
     try:
-        if args.interval is None:
+        while True:
             try:
                 update_dns(config, out=stdout, err=stderr)
             except (UpdaterError, Exception) as exc:
                 _report_error(exc, debug=args.debug, err=stderr)
-                return EXIT_RUNTIME_ERROR
-            return EXIT_OK
-
-        sleep_seconds = args.interval * 60.0
-        try:
-            while True:
-                try:
-                    update_dns(config, out=stdout, err=stderr)
-                except (UpdaterError, Exception) as exc:
-                    _report_error(exc, debug=args.debug, err=stderr)
-                time.sleep(sleep_seconds)
-        except KeyboardInterrupt:
-            return EXIT_OK
-    finally:
-        socket.setdefaulttimeout(previous_timeout)
+            time.sleep(sleep_seconds)
+    except KeyboardInterrupt:
+        return EXIT_OK

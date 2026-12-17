@@ -3,7 +3,6 @@
 from io import StringIO
 import json
 from pathlib import Path
-import socket
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -12,7 +11,6 @@ from transip.exceptions import TransIPHTTPError
 
 from transip_ddns import __version__
 from transip_ddns.cli import (
-    DEFAULT_SOCKET_TIMEOUT,
     EXIT_CONFIG_ERROR,
     EXIT_OK,
     EXIT_RUNTIME_ERROR,
@@ -20,7 +18,7 @@ from transip_ddns.cli import (
     resolve_config_path,
 )
 from transip_ddns.config import CONFIG_ENV_VAR, DEFAULT_CONFIG_PATH
-from transip_ddns.updater import UpdaterError
+from transip_ddns.updater import DEFAULT_TRANSIP_TIMEOUT, UpdaterError
 
 
 def _write_valid_setup(
@@ -174,7 +172,7 @@ def test_invalid_wan_returns_exit_1_and_no_update(
     cfg_path = _write_valid_setup(tmp_path)
     _mock_wan_body(monkeypatch, "<html>error</html>")
     mock_transip = MagicMock()
-    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", mock_transip)
+    monkeypatch.setattr("transip_ddns.updater._TimedTransIP", mock_transip)
 
     out, err = StringIO(), StringIO()
     code = main(["--config", str(cfg_path)], out=out, err=err)
@@ -192,7 +190,7 @@ def test_transip_401_returns_exit_1_single_line(
     cfg_path = _write_valid_setup(tmp_path)
     _mock_wan_body(monkeypatch, "93.184.216.34\n")
     monkeypatch.setattr(
-        "transip_ddns.updater.transip.TransIP",
+        "transip_ddns.updater._TimedTransIP",
         MagicMock(
             side_effect=TransIPHTTPError(
                 message="Remote IP is not authorized for this request",
@@ -211,25 +209,31 @@ def test_transip_401_returns_exit_1_single_line(
     assert "Traceback" not in err.getvalue()
 
 
-def test_missing_record_returns_exit_1_single_line(
+def test_missing_record_returns_exit_1_and_updates_remaining(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cfg_path = _write_valid_setup(tmp_path)
-    _mock_wan_body(monkeypatch, "93.184.216.34\n")
+    cfg_path = _write_valid_setup(
+        tmp_path,
+        entries=[{"name": "missing", "type": "A"}, {"name": "home", "type": "A"}],
+    )
+    _mock_wan_body(monkeypatch, "93.184.216.35\n")
     domain = MagicMock()
-    domain.dns.list.return_value = []
+    domain.dns.list.return_value = [
+        SimpleNamespace(name="home", type="A", content="93.184.216.34", expire=300)
+    ]
     client = MagicMock()
     client.domains.get.return_value = domain
-    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", MagicMock(return_value=client))
+    monkeypatch.setattr("transip_ddns.updater._TimedTransIP", MagicMock(return_value=client))
 
     out, err = StringIO(), StringIO()
     code = main(["--config", str(cfg_path)], out=out, err=err)
 
     assert code == EXIT_RUNTIME_ERROR
+    domain.dns.update.assert_called_once()
     lines = err.getvalue().strip().splitlines()
     assert len(lines) == 1
     assert "example.com" in lines[0]
-    assert "@" in lines[0]
+    assert "missing" in lines[0]
 
 
 def test_zero_a_records_checked_returns_exit_1(
@@ -243,7 +247,7 @@ def test_zero_a_records_checked_returns_exit_1(
     ]
     client = MagicMock()
     client.domains.get.return_value = domain
-    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", MagicMock(return_value=client))
+    monkeypatch.setattr("transip_ddns.updater._TimedTransIP", MagicMock(return_value=client))
 
     out, err = StringIO(), StringIO()
     code = main(["--config", str(cfg_path)], out=out, err=err)
@@ -252,26 +256,6 @@ def test_zero_a_records_checked_returns_exit_1(
     lines = err.getvalue().strip().splitlines()
     assert len(lines) == 1
     assert "No A records were checked" in lines[0]
-
-
-def test_default_socket_timeout_set_and_restored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg_path = _write_valid_setup(tmp_path)
-    observed: list[float | None] = []
-
-    def fake_update(_config, *, out=None, err=None):
-        observed.append(socket.getdefaulttimeout())
-        return 0
-
-    monkeypatch.setattr("transip_ddns.cli.update_dns", fake_update)
-    before = socket.getdefaulttimeout()
-
-    code = main(["--config", str(cfg_path)], out=StringIO(), err=StringIO())
-
-    assert code == EXIT_OK
-    assert observed == [DEFAULT_SOCKET_TIMEOUT]
-    assert socket.getdefaulttimeout() == before
 
 
 def test_debug_flag_prints_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +285,7 @@ def test_oneshot_success_via_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyP
     client = MagicMock()
     client.domains.get.return_value = domain
     mock_transip = MagicMock(return_value=client)
-    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", mock_transip)
+    monkeypatch.setattr("transip_ddns.updater._TimedTransIP", mock_transip)
 
     out, err = StringIO(), StringIO()
     code = main([], out=out, err=err)
@@ -312,6 +296,7 @@ def test_oneshot_success_via_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyP
         "example-user",
         private_key="FAKE-PRIVATE-KEY\n",
         global_key=True,
+        timeout=DEFAULT_TRANSIP_TIMEOUT,
     )
     domain.dns.update.assert_called_once()
 

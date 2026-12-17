@@ -1,22 +1,72 @@
 """WAN IP lookup and TransIP DNS record synchronization."""
 
+from collections.abc import Mapping
 import ipaddress
 import sys
 from typing import TextIO
 
 import requests
+from requests.adapters import HTTPAdapter
 import transip
 from transip.exceptions import TransIPError
 
 from transip_ddns.config import Config, TransIPConfig
 
 DEFAULT_WAN_TIMEOUT = 15.0
+DEFAULT_TRANSIP_TIMEOUT = 30.0
 MAX_WAN_RESPONSE_BYTES = 256
 _MAX_SNIPPET_LEN = 80
 
 
 class UpdaterError(Exception):
     """Raised on runtime failures during WAN lookup or TransIP API calls."""
+
+
+class _TimeoutHTTPAdapter(HTTPAdapter):
+    """HTTPAdapter that applies a default timeout whenever callers omit one."""
+
+    def __init__(self, timeout: float = DEFAULT_TRANSIP_TIMEOUT, **kwargs: object) -> None:
+        self._timeout = timeout
+        super().__init__(**kwargs)
+
+    def send(
+        self,
+        request: requests.PreparedRequest,
+        stream: bool = False,
+        timeout: float | tuple[float, float] | tuple[float, None] | None = None,
+        verify: bool | str = True,
+        cert: bytes | str | tuple[bytes | str, bytes | str] | None = None,
+        proxies: Mapping[str, str] | None = None,
+    ) -> requests.Response:
+        if timeout is None:
+            timeout = self._timeout
+        return super().send(
+            request,
+            stream=stream,
+            timeout=timeout,
+            verify=verify,
+            cert=cert,
+            proxies=proxies,
+        )
+
+
+class _TimedTransIP(transip.TransIP):
+    """TransIP client whose session enforces an HTTP timeout before auth."""
+
+    def __init__(
+        self,
+        *args: object,
+        timeout: float = DEFAULT_TRANSIP_TIMEOUT,
+        **kwargs: object,
+    ) -> None:
+        self._timeout = timeout
+        super().__init__(*args, **kwargs)
+
+    def _set_auth_info(self) -> None:
+        adapter = _TimeoutHTTPAdapter(timeout=self._timeout)
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
+        super()._set_auth_info()
 
 
 def get_wan_ip(
@@ -77,13 +127,18 @@ def get_wan_ip(
     return str(ip)
 
 
-def create_transip_client(transip_cfg: TransIPConfig) -> transip.TransIP:
-    """Create an authenticated TransIP API client."""
+def create_transip_client(
+    transip_cfg: TransIPConfig,
+    *,
+    timeout: float = DEFAULT_TRANSIP_TIMEOUT,
+) -> transip.TransIP:
+    """Create an authenticated TransIP API client with enforced HTTP timeouts."""
     try:
-        return transip.TransIP(
+        return _TimedTransIP(
             transip_cfg.login,
             private_key=transip_cfg.private_key,
             global_key=transip_cfg.global_key,
+            timeout=timeout,
         )
     except (TransIPError, requests.RequestException, ValueError, RuntimeError) as exc:
         raise UpdaterError(f"TransIP API error: {exc}") from exc
@@ -93,29 +148,31 @@ def update_dns(
     config: Config,
     *,
     timeout: float = DEFAULT_WAN_TIMEOUT,
+    transip_timeout: float = DEFAULT_TRANSIP_TIMEOUT,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
     """Check WAN IP and update matching TransIP A records when their content differs.
 
+    Processes all configured domains and entries before failing if any errors occurred.
     Returns the number of DNS records updated.
     """
     stream = out if out is not None else sys.stdout
     wan_ip = get_wan_ip(config.wan_check_url, timeout=timeout, err=err)
     print(f"WAN IP: {wan_ip}", file=stream, flush=True)
 
-    client = create_transip_client(config.transip)
+    client = create_transip_client(config.transip, timeout=transip_timeout)
     checked_a_records = 0
     updated_count = 0
+    errors: list[str] = []
 
     for domain_cfg in config.domains:
         try:
             domain = client.domains.get(domain_cfg.domain)
             records = domain.dns.list()
         except (TransIPError, requests.RequestException) as exc:
-            raise UpdaterError(
-                f"TransIP API error for domain '{domain_cfg.domain}': {exc}"
-            ) from exc
+            errors.append(f"TransIP API error for domain '{domain_cfg.domain}': {exc}")
+            continue
 
         for entry in domain_cfg.dns_entries:
             if entry.type.upper() != "A":
@@ -133,9 +190,10 @@ def update_dns(
                 if record.name == entry.name and record.type.upper() == "A"
             ]
             if not matched:
-                raise UpdaterError(
+                errors.append(
                     f"No matching A record '{entry.name}' found for domain '{domain_cfg.domain}'"
                 )
+                continue
 
             for record in matched:
                 checked_a_records += 1
@@ -149,9 +207,10 @@ def update_dns(
                     try:
                         domain.dns.update(dns_entry_data)
                     except (TransIPError, requests.RequestException) as exc:
-                        raise UpdaterError(
+                        errors.append(
                             f"TransIP API error updating {record.name}.{domain_cfg.domain}: {exc}"
-                        ) from exc
+                        )
+                        continue
                     updated_count += 1
                     print(
                         f"Updated {domain_cfg.domain} {record.name} {record.type}: "
@@ -167,7 +226,10 @@ def update_dns(
                         flush=True,
                     )
 
-    if checked_a_records == 0:
-        raise UpdaterError("No A records were checked; configure at least one A entry")
+    if checked_a_records == 0 and not errors:
+        errors.append("No A records were checked; configure at least one A entry")
+
+    if errors:
+        raise UpdaterError("; ".join(errors))
 
     return updated_count

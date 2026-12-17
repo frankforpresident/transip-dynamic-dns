@@ -1,9 +1,10 @@
-version: '3.4' 
 services:
   dyndns:
-    image: frankforpresident/transip-dyndns
-    container_name: "transip-dynamic-dns"
-    restart: always
+    image: ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
+    container_name: transip-dynamic-dns
+    restart: unless-stopped
+    read_only: true
+    command: ["--interval", "60"]
     volumes:
-      - ./data:/data
-      - ~/.ssh/id_rsa.transip:/secrets/id_rsa.transip
+      - ./data/config.json:/data/config.json:ro
+      - ./secrets/private.key:/secrets/private.key:ro

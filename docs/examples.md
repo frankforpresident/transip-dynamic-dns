@@ -8,7 +8,7 @@ docker pull ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
 
 ## Multiple domains and records
 
-Update several domains and `A` records in a single run. Each domain is fetched once per check, and non-`A` entries (if listed) are skipped safely.
+Update several domains and `A` records in a single run. Each domain is fetched once per check, and non-`A` entries (if listed) are skipped safely. This example enables `globalKey: true` for dynamic public IPs (see [Using `globalKey` with dynamic public IPs](configuration.md#using-globalkey-with-dynamic-public-ips) for the required TransIP key-pair setting and security trade-offs):
 
 ```json
 {
@@ -66,7 +66,7 @@ docker run -d --name transip-dynamic-dns --restart unless-stopped --read-only \
 
 ## Docker Compose with `--interval`
 
-Based on [docker-compose.yml](../docker-compose.yml) (adding an optional `user:` override for `0600` host keys):
+A ready-to-use file is included in [docker-compose.yml](../docker-compose.yml):
 
 ```yaml
 services:
@@ -75,8 +75,8 @@ services:
     container_name: transip-dynamic-dns
     restart: unless-stopped
     read_only: true
-    # If ./secrets/private.key is mode 0600 owned by your host user, set your
-    # literal `id -u` and `id -g` values here (or export UID/GID in .env):
+    # If ./secrets/private.key is mode 0600 owned by your host user,
+    # uncomment and set your literal `id -u` and `id -g` values:
     # user: "1000:1000"
     command: ["--interval", "60"]
     volumes:
@@ -84,7 +84,7 @@ services:
       - ./secrets/private.key:/secrets/private.key:ro
 ```
 
-Start the service:
+If `./secrets/private.key` is mode `0600` owned by your host user, uncomment `user:` and set it to your `id -u`:`id -g` values (or `chown 65532:65532` the key with mode `0400`/`0600`) before starting the service:
 
 ```sh
 docker compose up -d
@@ -122,7 +122,7 @@ Assuming this repository is checked out at `/opt/transip-ddns` with dependencies
 
 ### Using a Kubernetes Secret
 
-Create the `ConfigMap` and `Secret`:
+Create the `ConfigMap` (this example enables `globalKey: true`; see [Using `globalKey` with dynamic public IPs](configuration.md#using-globalkey-with-dynamic-public-ips) for the required TransIP key-pair setting and trade-offs) and `Secret`:
 
 ```yaml
 apiVersion: v1

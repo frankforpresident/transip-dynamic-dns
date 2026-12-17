@@ -8,7 +8,7 @@ Normal progress is printed unbuffered to stdout (`WAN IP: ...`, `Updated ...`, `
 Error: TransIP API error: 401: Remote IP is not authorized for this request
 ```
 
-**Cause**: TransIP rejected authentication from your current public IP. By default, TransIP API key pairs have **"accept only whitelisted IP addresses"** enabled (restricting calls to your account's whitelisted IPs), and `transip.globalKey` defaults to `false`.
+**Cause**: TransIP rejected authentication from your current public IP. If the key pair was created with **"accept only whitelisted IP addresses"** enabled, TransIP restricts calls to your account's whitelisted IPs (and `transip.globalKey` defaults to `false`).
 
 **Fix**:
 
@@ -34,7 +34,9 @@ Error: Cannot read private key file '/secrets/private.key': Permission denied
     ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
   ```
 
-- **Docker Compose**: set `user:` to your literal `id -u` and `id -g` values (for example `user: "1000:1000"`), or export `UID` and `GID` explicitly (for example in `.env`) before referencing them, since bash does not export `UID` and does not set `GID`.
+  With rootless Docker or Podman, `--user` maps to a subordinate UID; with Podman pass `--userns=keep-id`, or make the key readable to the mapped UID.
+
+- **Docker Compose**: set `user:` to your literal `id -u` and `id -g` values (for example `user: "1000:1000"`).
 - **Kubernetes**: Secret volumes default to mode `0644`, which is readable by UID `65532`. If you set a tighter `defaultMode` (such as decimal `288`, the unambiguous equivalent of octal `0440`), set `fsGroup: 65532` in the pod template's `spec.securityContext` (`runAsGroup` alone does not change volume file group ownership).
 
 Other exit code `2` file errors include `Config file not found`, `Private key file not found`, `Private key file is empty`, and `... is not valid UTF-8`. Verify the mount paths (`-v ...:/data/config.json:ro`, `-v ...:/secrets/private.key:ro`) match `privateKeyPath` and `--config` / `TRANSIP_DDNS_CONFIG`, and ensure both files are plain UTF-8 text.

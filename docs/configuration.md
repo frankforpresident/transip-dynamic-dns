@@ -52,7 +52,7 @@ Notes:
 
 ## Using `globalKey` with dynamic public IPs
 
-By default, new TransIP API key pairs have **"accept only whitelisted IP addresses"** enabled, restricting requests to your account's whitelisted IP addresses. When your WAN IP changes, authentication fails with `401: Remote IP is not authorized for this request`.
+If a TransIP API key pair was created with **"accept only whitelisted IP addresses"** enabled, TransIP restricts requests to your account's whitelisted IP addresses. When your WAN IP changes, authentication fails with `401: Remote IP is not authorized for this request`.
 
 To allow updates from any IP address:
 

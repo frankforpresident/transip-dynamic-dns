@@ -1,7 +1,8 @@
 {
   "transip": {
-    "login": "",
-    "privateKeyPath": ""
+    "login": "example-user",
+    "privateKeyPath": "/secrets/private.key",
+    "globalKey": false
   },
   "domainsToCheck": {
     "domains": [
@@ -9,17 +10,16 @@
         "domain": "example.com",
         "dnsEntries": [
           {
-            "name": "foo",
-            "expire": 10800,
+            "name": "@",
             "type": "A"
           },
           {
-            "name": "bar"
+            "name": "home",
+            "type": "A"
           }
         ]
       }
     ]
   },
-  "logLocation": "./data/output.log",
-  "wanCheckURL": "http://icanhazip.com"
+  "wanCheckURL": "https://icanhazip.com"
 }

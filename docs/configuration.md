@@ -52,14 +52,16 @@ Notes:
 
 ## Using `globalKey` with dynamic public IPs
 
-By default, TransIP API key pairs only allow requests from whitelisted IP addresses. When your WAN IP changes, authentication fails with `401: Remote IP is not authorized for this request`.
+By default, new TransIP API key pairs have **"accept only whitelisted IP addresses"** enabled, restricting requests to your account's whitelisted IP addresses. When your WAN IP changes, authentication fails with `401: Remote IP is not authorized for this request`.
 
 To allow updates from any IP address:
 
-1. In the TransIP control panel (API settings), create a key pair with **"accept only whitelisted IP addresses"** turned **off** (or disable that option on the existing key pair).
+1. In the TransIP control panel (API settings), create a dedicated key pair for DDNS with **"accept only whitelisted IP addresses"** turned **off**.
 2. Set `"globalKey": true` under `transip` in your `config.json`.
 
-If your host has a fixed whitelisted IP and you prefer IP-restricted tokens, leave `"globalKey": false` (the default).
+**Security trade-off**: TransIP API keys act on the whole account; with IP whitelisting turned off and `"globalKey": true`, a leaked key works from any IP address. Protect the private key file (for example `chmod 600` or a secret manager) and use a dedicated key pair for DDNS instead of relaxing an existing shared key.
+
+If your host has a fixed IP listed in your account's IP whitelist and you prefer IP-restricted tokens, leave `"globalKey": false` (the default).
 
 ## WAN check URL rules
 

@@ -24,14 +24,14 @@ flowchart LR
 
 ## Quick start
 
-1. Create `data/config.json` (starting from [data/config-example.json](data/config-example.json)) and place your TransIP PEM private key at `secrets/private.key` (see [secrets/private.key.example](secrets/private.key.example)):
+1. Create `data/config.json` (starting from [data/config-example.json](data/config-example.json)), place your TransIP PEM private key at `secrets/private.key` (see [secrets/private.key.example](secrets/private.key.example)), and restrict its permissions with `chmod 600 secrets/private.key`:
 
 ```json
 {
   "transip": {
     "login": "example-user",
     "privateKeyPath": "/secrets/private.key",
-    "globalKey": true
+    "globalKey": false
   },
   "domainsToCheck": {
     "domains": [
@@ -47,18 +47,19 @@ flowchart LR
 }
 ```
 
-> Using `globalKey: true` requires a TransIP API key pair with **"accept only whitelisted IP addresses"** turned **off**. See [Using `globalKey` with dynamic public IPs](docs/configuration.md#using-globalkey-with-dynamic-public-ips).
+> For dynamic public IPs, set `"globalKey": true` using a dedicated TransIP API key pair with **"accept only whitelisted IP addresses"** turned **off**. Because TransIP API keys act on the whole account and an unwhitelisted key works from any IP if leaked, keep the key file protected and avoid relaxing a shared key. See [Using `globalKey` with dynamic public IPs](docs/configuration.md#using-globalkey-with-dynamic-public-ips).
 
 2. Run a one-shot check with Docker:
 
 ```sh
 docker run --rm --read-only \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/data/config.json:/data/config.json:ro" \
   -v "$(pwd)/secrets/private.key:/secrets/private.key:ro" \
   ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
 ```
 
-If your host private key is mode `0600`, pass `--user "$(id -u):$(id -g)"` so the container can read it without loosening file permissions (see [Permission denied on the private key file](docs/troubleshooting.md#permission-denied-on-the-private-key-file)).
+Passing `--user "$(id -u):$(id -g)"` lets the container read a mode `0600` key without loosening permissions. You can omit `--user` if the key is owned by UID `65532` (mode `0400` or `0600`); see [Permission denied on the private key file](docs/troubleshooting.md#permission-denied-on-the-private-key-file).
 
 ## CLI options
 
@@ -93,4 +94,4 @@ In `--interval` loop mode, invalid configuration still exits immediately with `2
 
 ## Releases
 
-To cut a release, bump `__version__` in [transip_ddns/__init__.py](transip_ddns/__init__.py), add an entry to [CHANGELOG.md](CHANGELOG.md), merge to `master`, and push tag `vX.Y.Z`. The [Release workflow](.github/workflows/release.yml) verifies tag ancestry and version parity, runs checks, and publishes `vX.Y.Z`, `X.Y.Z`, and `X.Y` tags (`linux/amd64`, `linux/arm64`) to GHCR. Prefer cutting a new patch tag over re-pushing an existing tag.
+To cut a release, bump `__version__` in [transip_ddns/__init__.py](transip_ddns/__init__.py), update pinned image tags (`README.md`, `docs/`, `docker-compose.yml`) and [CHANGELOG.md](CHANGELOG.md), merge to `master`, and push tag `vX.Y.Z`. The [Release workflow](.github/workflows/release.yml) verifies tag ancestry and version parity, runs checks, and publishes `vX.Y.Z`, `X.Y.Z`, and `X.Y` tags (`linux/amd64`, `linux/arm64`) to GHCR. Prefer cutting a new patch tag over re-pushing an existing tag.

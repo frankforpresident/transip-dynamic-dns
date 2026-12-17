@@ -42,10 +42,13 @@ Update several domains and `A` records in a single run. Each domain is fetched o
 
 ## Docker one-shot and loop mode
 
+Restrict your private key permissions first (`chmod 600 secrets/private.key`), then run with `--user "$(id -u):$(id -g)"` so the container can read it without loosening host permissions. (If you prefer the default container user `65532:65532`, `chown 65532:65532` the key with mode `0400` or `0600` and omit `--user`.)
+
 One-shot check (exits after checking once):
 
 ```sh
 docker run --rm --read-only \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/data/config.json:/data/config.json:ro" \
   -v "$(pwd)/secrets/private.key:/secrets/private.key:ro" \
   ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
@@ -55,16 +58,15 @@ Continuous loop mode (checks every 60 minutes):
 
 ```sh
 docker run -d --name transip-dynamic-dns --restart unless-stopped --read-only \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/data/config.json:/data/config.json:ro" \
   -v "$(pwd)/secrets/private.key:/secrets/private.key:ro" \
   ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0 --interval 60
 ```
 
-The container defaults to UID/GID `65532` and works under any UID. If your host private key is mode `0600` owned by your user, pass `--user "$(id -u):$(id -g)"` so the container can read it without changing host file permissions.
-
 ## Docker Compose with `--interval`
 
-A ready-to-use file is included in [docker-compose.yml](../docker-compose.yml):
+Based on [docker-compose.yml](../docker-compose.yml) (adding an optional `user:` override for `0600` host keys):
 
 ```yaml
 services:
@@ -73,36 +75,47 @@ services:
     container_name: transip-dynamic-dns
     restart: unless-stopped
     read_only: true
-    # Uncomment if ./secrets/private.key is mode 0600 owned by your host user:
-    # user: "${UID:-1000}:${GID:-1000}"
+    # If ./secrets/private.key is mode 0600 owned by your host user, set your
+    # literal `id -u` and `id -g` values here (or export UID/GID in .env):
+    # user: "1000:1000"
     command: ["--interval", "60"]
     volumes:
       - ./data/config.json:/data/config.json:ro
       - ./secrets/private.key:/secrets/private.key:ro
 ```
 
-Start or restart after editing `config.json` or `private.key` (both are loaded once at startup in loop mode):
+Start the service:
 
 ```sh
 docker compose up -d
 ```
 
+In loop mode, `config.json` and `private.key` are read once at startup. Because `docker compose up -d` does not restart a running container when only bind-mounted file contents change, reload after editing either file with:
+
+```sh
+docker compose restart dyndns
+```
+
+(Or recreate with `docker compose up -d --force-recreate`.)
+
 ## Plain cron on a host
+
+Keep `private.key` at mode `0600` owned by the cron user, and write logs to a user-writable full path (replace `<user>` with your username; cron does not reliably expand shell variables in every setup). To log under `/var/log/transip-ddns.log`, run from root's crontab or pre-create a log file owned by the cron user.
 
 ### With Docker
 
-Run every 15 minutes from a user's `crontab -e`:
+Run every 15 minutes from `crontab -e` (replace `1000:1000` with your `id -u`/`id -g`, or omit `--user` if the key is owned by UID `65532` with mode `0400`/`0600`):
 
 ```cron
-*/15 * * * * docker run --rm --read-only --user 1000:1000 -v /etc/transip-ddns/config.json:/data/config.json:ro -v /etc/transip-ddns/private.key:/secrets/private.key:ro ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0 >> /var/log/transip-ddns.log 2>&1
+*/15 * * * * docker run --rm --read-only --user 1000:1000 -v /home/<user>/.config/transip-ddns/config.json:/data/config.json:ro -v /home/<user>/.config/transip-ddns/private.key:/secrets/private.key:ro ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0 >> /home/<user>/transip-ddns.log 2>&1
 ```
-
-Replace `1000:1000` with the UID/GID that owns `/etc/transip-ddns/private.key` (or omit `--user` if readable by UID `65532`).
 
 ### With a local Python virtualenv
 
+Assuming this repository is checked out at `/opt/transip-ddns` with dependencies installed in `/opt/transip-ddns/.venv` (see [Running locally with Python](#running-locally-with-python)), `cd` into the checkout so `python -m transip_ddns` finds the package. In this variant, set `transip.privateKeyPath` in `config.json` to the host path (for example `/home/<user>/.config/transip-ddns/private.key`), not `/secrets/private.key`:
+
 ```cron
-*/15 * * * * TRANSIP_DDNS_CONFIG=/etc/transip-ddns/config.json /opt/transip-ddns/.venv/bin/python -m transip_ddns >> /var/log/transip-ddns.log 2>&1
+*/15 * * * * cd /opt/transip-ddns && TRANSIP_DDNS_CONFIG=/home/<user>/.config/transip-ddns/config.json /opt/transip-ddns/.venv/bin/python -m transip_ddns >> /home/<user>/transip-ddns.log 2>&1
 ```
 
 ## Kubernetes CronJob
@@ -143,7 +156,7 @@ kubectl create secret generic transip-dynamic-dns-key \
   --from-file=private.key=secrets/private.key
 ```
 
-Deploy the hardened `CronJob` (default Secret file mode `0644` is readable by UID `65532`):
+Deploy the hardened `CronJob` (passes the Kubernetes Pod Security `restricted` profile; default Secret file mode `0644` is readable by UID `65532`):
 
 ```yaml
 apiVersion: batch/v1
@@ -162,10 +175,13 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          automountServiceAccountToken: false
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: transip-dynamic-dns
               image: ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
@@ -194,7 +210,7 @@ spec:
 
 ### Variant with External Secrets Operator (`ExternalSecret`)
 
-Instead of creating the `Secret` manually with `kubectl`, sync the PEM key from an external store (for example a `ClusterSecretStore` named `vault` at path `secret/dns/transip` with property `private_key`). The generated `Secret` name and key (`transip-dynamic-dns-key` / `private.key`) match the `CronJob` manifest above without changes:
+Instead of creating the `Secret` manually with `kubectl`, sync the PEM key from an external store. This manifest uses `external-secrets.io/v1` (requires an External Secrets Operator release that serves `v1`; older releases use `external-secrets.io/v1beta1`). The generated `Secret` name and key (`transip-dynamic-dns-key` / `private.key`) match the `CronJob` manifest above without changes:
 
 ```yaml
 apiVersion: external-secrets.io/v1
@@ -212,7 +228,9 @@ spec:
   data:
     - secretKey: private.key
       remoteRef:
-        key: secret/dns/transip
+        # For a Vault/OpenBao KV v2 ClusterSecretStore with `path: secret`,
+        # `dns/transip` reads the secret stored at `secret/dns/transip`.
+        key: dns/transip
         property: private_key
 ```
 

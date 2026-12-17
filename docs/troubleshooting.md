@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Normal progress is printed unbuffered to stdout (`WAN IP: ...`, `Updated ...`, `Unchanged ...`, `Skipping ...`). Errors are printed as a single line on stderr prefixed with `Error: `.
+Normal progress is printed unbuffered to stdout (`WAN IP: ...`, `Updated ...`, `Unchanged ...`, `Skipping ...`). Configuration and runtime errors are printed as a single line on stderr prefixed with `Error: ` (invalid CLI arguments print standard `argparse` usage and `transip-ddns: error: ...` on stderr and exit with code `2`).
 
 ## 401 "Remote IP is not authorized for this request"
 
@@ -8,12 +8,12 @@ Normal progress is printed unbuffered to stdout (`WAN IP: ...`, `Updated ...`, `
 Error: TransIP API error: 401: Remote IP is not authorized for this request
 ```
 
-**Cause**: TransIP rejected authentication from your current public IP. By default, TransIP API key pairs only accept requests from whitelisted IP addresses, and `transip.globalKey` defaults to `false`.
+**Cause**: TransIP rejected authentication from your current public IP. By default, TransIP API key pairs have **"accept only whitelisted IP addresses"** enabled (restricting calls to your account's whitelisted IPs), and `transip.globalKey` defaults to `false`.
 
 **Fix**:
 
-- For dynamic public IPs: in the TransIP control panel (API settings), disable **"accept only whitelisted IP addresses"** on your key pair (or generate a new key pair with that setting off) and set `"globalKey": true` in `config.json`. See [Using `globalKey` with dynamic public IPs](configuration.md#using-globalkey-with-dynamic-public-ips).
-- For a static IP: add your current public IP to the key pair's whitelist in the TransIP control panel.
+- For dynamic public IPs: in the TransIP control panel (API settings), create a dedicated key pair for DDNS with **"accept only whitelisted IP addresses"** turned **off** and set `"globalKey": true` in `config.json`. Keep the key protected because TransIP API keys act on the whole account and an unwhitelisted key works from any IP if leaked. See [Using `globalKey` with dynamic public IPs](configuration.md#using-globalkey-with-dynamic-public-ips).
+- For a static IP: add your current public IP to your account's IP whitelist in the TransIP control panel.
 
 ## Permission denied on the private key file
 
@@ -25,7 +25,7 @@ Error: Cannot read private key file '/secrets/private.key': Permission denied
 
 **Fix**:
 
-- **Docker**: run with your host UID and GID instead of loosening permissions on the key file:
+- **Docker**: keep the key at mode `0600` and run with your host UID and GID instead of loosening permissions (or `chown 65532:65532` with mode `0400`/`0600` to run without `--user`):
 
   ```sh
   docker run --rm --read-only --user "$(id -u):$(id -g)" \
@@ -34,8 +34,8 @@ Error: Cannot read private key file '/secrets/private.key': Permission denied
     ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0
   ```
 
-- **Docker Compose**: add `user: "${UID:-1000}:${GID:-1000}"` to the service in `docker-compose.yml`.
-- **Kubernetes**: Secret volumes default to mode `0644`, which is readable by UID `65532`. If you set a tighter `defaultMode` (such as `0440`), set a matching `fsGroup` or `runAsGroup` in `pod.spec.securityContext`.
+- **Docker Compose**: set `user:` to your literal `id -u` and `id -g` values (for example `user: "1000:1000"`), or export `UID` and `GID` explicitly (for example in `.env`) before referencing them, since bash does not export `UID` and does not set `GID`.
+- **Kubernetes**: Secret volumes default to mode `0644`, which is readable by UID `65532`. If you set a tighter `defaultMode` (such as decimal `288`, the unambiguous equivalent of octal `0440`), set `fsGroup: 65532` in the pod template's `spec.securityContext` (`runAsGroup` alone does not change volume file group ownership).
 
 Other exit code `2` file errors include `Config file not found`, `Private key file not found`, `Private key file is empty`, and `... is not valid UTF-8`. Verify the mount paths (`-v ...:/data/config.json:ro`, `-v ...:/secrets/private.key:ro`) match `privateKeyPath` and `--config` / `TRANSIP_DDNS_CONFIG`, and ensure both files are plain UTF-8 text.
 
@@ -93,10 +93,11 @@ In loop mode (`--interval`):
 
 ## Using `--debug`
 
-By default, errors are collapsed to a single line on stderr so cron and container logs stay readable. Pass `--debug` to print full Python tracebacks on stderr:
+By default, configuration and runtime errors are collapsed to a single line on stderr so cron and container logs stay readable (invalid CLI arguments always print `argparse` usage and `transip-ddns: error: ...`). Pass `--debug` to print full Python tracebacks on stderr for configuration and runtime errors:
 
 ```sh
 docker run --rm --read-only \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/data/config.json:/data/config.json:ro" \
   -v "$(pwd)/secrets/private.key:/secrets/private.key:ro" \
   ghcr.io/frankforpresident/transip-dynamic-dns:v3.0.0 --debug

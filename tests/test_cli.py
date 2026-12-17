@@ -3,6 +3,7 @@
 from io import StringIO
 import json
 from pathlib import Path
+import socket
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,6 +12,7 @@ from transip.exceptions import TransIPHTTPError
 
 from transip_ddns import __version__
 from transip_ddns.cli import (
+    DEFAULT_SOCKET_TIMEOUT,
     EXIT_CONFIG_ERROR,
     EXIT_OK,
     EXIT_RUNTIME_ERROR,
@@ -21,7 +23,13 @@ from transip_ddns.config import CONFIG_ENV_VAR, DEFAULT_CONFIG_PATH
 from transip_ddns.updater import UpdaterError
 
 
-def _write_valid_setup(tmp_path: Path, *, global_key: bool | None = None) -> Path:
+def _write_valid_setup(
+    tmp_path: Path,
+    *,
+    global_key: bool | None = None,
+    entries: list[dict[str, str]] | None = None,
+    wan_check_url: str = "https://icanhazip.com",
+) -> Path:
     key_path = tmp_path / "private.key"
     key_path.write_text("FAKE-PRIVATE-KEY\n", encoding="utf-8")
     transip_cfg: dict = {
@@ -39,16 +47,26 @@ def _write_valid_setup(tmp_path: Path, *, global_key: bool | None = None) -> Pat
                     "domains": [
                         {
                             "domain": "example.com",
-                            "dnsEntries": [{"name": "@", "type": "A"}],
+                            "dnsEntries": entries or [{"name": "@", "type": "A"}],
                         }
                     ]
                 },
-                "wanCheckURL": "https://icanhazip.com",
+                "wanCheckURL": wan_check_url,
             }
         ),
         encoding="utf-8",
     )
     return cfg_path
+
+
+def _mock_wan_body(monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.__exit__.return_value = None
+    response.status_code = 200
+    response.iter_content.return_value = iter([body.encode("utf-8")])
+    response.raise_for_status.return_value = None
+    monkeypatch.setattr("transip_ddns.updater.requests.get", MagicMock(return_value=response))
 
 
 def test_config_path_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -92,6 +110,51 @@ def test_bad_json_returns_exit_2(tmp_path: Path) -> None:
     assert "Invalid JSON" in lines[0]
 
 
+def test_non_utf8_config_returns_exit_2(tmp_path: Path) -> None:
+    cfg = tmp_path / "binary.json"
+    cfg.write_bytes(b"\xff\xfe\x00\x80")
+    out, err = StringIO(), StringIO()
+
+    code = main(["--config", str(cfg)], out=out, err=err)
+
+    assert code == EXIT_CONFIG_ERROR
+    lines = err.getvalue().strip().splitlines()
+    assert len(lines) == 1
+    assert "not valid UTF-8" in lines[0]
+    assert "Traceback" not in err.getvalue()
+
+
+def test_non_utf8_key_returns_exit_2(tmp_path: Path) -> None:
+    key_path = tmp_path / "private.key"
+    key_path.write_bytes(b"\xff\xfe\x00\x80")
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "transip": {"login": "example-user", "privateKeyPath": str(key_path)},
+                "domainsToCheck": {
+                    "domains": [
+                        {
+                            "domain": "example.com",
+                            "dnsEntries": [{"name": "@", "type": "A"}],
+                        }
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out, err = StringIO(), StringIO()
+
+    code = main(["--config", str(cfg)], out=out, err=err)
+
+    assert code == EXIT_CONFIG_ERROR
+    lines = err.getvalue().strip().splitlines()
+    assert len(lines) == 1
+    assert "not valid UTF-8" in lines[0]
+    assert "Traceback" not in err.getvalue()
+
+
 def test_missing_key_returns_exit_2(tmp_path: Path) -> None:
     cfg = tmp_path / "config.json"
     cfg.write_text(json.dumps({"transip": {}}), encoding="utf-8")
@@ -109,10 +172,7 @@ def test_invalid_wan_returns_exit_1_and_no_update(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg_path = _write_valid_setup(tmp_path)
-    response = MagicMock()
-    response.text = "<html>error</html>"
-    response.raise_for_status.return_value = None
-    monkeypatch.setattr("transip_ddns.updater.requests.get", MagicMock(return_value=response))
+    _mock_wan_body(monkeypatch, "<html>error</html>")
     mock_transip = MagicMock()
     monkeypatch.setattr("transip_ddns.updater.transip.TransIP", mock_transip)
 
@@ -130,10 +190,7 @@ def test_transip_401_returns_exit_1_single_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg_path = _write_valid_setup(tmp_path)
-    response = MagicMock()
-    response.text = "203.0.113.10\n"
-    response.raise_for_status.return_value = None
-    monkeypatch.setattr("transip_ddns.updater.requests.get", MagicMock(return_value=response))
+    _mock_wan_body(monkeypatch, "93.184.216.34\n")
     monkeypatch.setattr(
         "transip_ddns.updater.transip.TransIP",
         MagicMock(
@@ -154,6 +211,69 @@ def test_transip_401_returns_exit_1_single_line(
     assert "Traceback" not in err.getvalue()
 
 
+def test_missing_record_returns_exit_1_single_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = _write_valid_setup(tmp_path)
+    _mock_wan_body(monkeypatch, "93.184.216.34\n")
+    domain = MagicMock()
+    domain.dns.list.return_value = []
+    client = MagicMock()
+    client.domains.get.return_value = domain
+    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", MagicMock(return_value=client))
+
+    out, err = StringIO(), StringIO()
+    code = main(["--config", str(cfg_path)], out=out, err=err)
+
+    assert code == EXIT_RUNTIME_ERROR
+    lines = err.getvalue().strip().splitlines()
+    assert len(lines) == 1
+    assert "example.com" in lines[0]
+    assert "@" in lines[0]
+
+
+def test_zero_a_records_checked_returns_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = _write_valid_setup(tmp_path, entries=[{"name": "www", "type": "CNAME"}])
+    _mock_wan_body(monkeypatch, "93.184.216.34\n")
+    domain = MagicMock()
+    domain.dns.list.return_value = [
+        SimpleNamespace(name="www", type="CNAME", content="@", expire=300)
+    ]
+    client = MagicMock()
+    client.domains.get.return_value = domain
+    monkeypatch.setattr("transip_ddns.updater.transip.TransIP", MagicMock(return_value=client))
+
+    out, err = StringIO(), StringIO()
+    code = main(["--config", str(cfg_path)], out=out, err=err)
+
+    assert code == EXIT_RUNTIME_ERROR
+    lines = err.getvalue().strip().splitlines()
+    assert len(lines) == 1
+    assert "No A records were checked" in lines[0]
+
+
+def test_default_socket_timeout_set_and_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = _write_valid_setup(tmp_path)
+    observed: list[float | None] = []
+
+    def fake_update(_config, *, out=None, err=None):
+        observed.append(socket.getdefaulttimeout())
+        return 0
+
+    monkeypatch.setattr("transip_ddns.cli.update_dns", fake_update)
+    before = socket.getdefaulttimeout()
+
+    code = main(["--config", str(cfg_path)], out=StringIO(), err=StringIO())
+
+    assert code == EXIT_OK
+    assert observed == [DEFAULT_SOCKET_TIMEOUT]
+    assert socket.getdefaulttimeout() == before
+
+
 def test_debug_flag_prints_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = _write_valid_setup(tmp_path)
     monkeypatch.setattr(
@@ -172,14 +292,11 @@ def test_debug_flag_prints_traceback(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def test_oneshot_success_via_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = _write_valid_setup(tmp_path, global_key=True)
     monkeypatch.setenv(CONFIG_ENV_VAR, str(cfg_path))
-    response = MagicMock()
-    response.text = "203.0.113.99\n"
-    response.raise_for_status.return_value = None
-    monkeypatch.setattr("transip_ddns.updater.requests.get", MagicMock(return_value=response))
+    _mock_wan_body(monkeypatch, "93.184.216.35\n")
 
     domain = MagicMock()
     domain.dns.list.return_value = [
-        SimpleNamespace(name="@", type="A", content="198.51.100.1", expire=300)
+        SimpleNamespace(name="@", type="A", content="93.184.216.34", expire=300)
     ]
     client = MagicMock()
     client.domains.get.return_value = domain
@@ -203,7 +320,7 @@ def test_loop_mode_continues_after_error(tmp_path: Path, monkeypatch: pytest.Mon
     cfg_path = _write_valid_setup(tmp_path)
     calls: list[int] = []
 
-    def fake_update(_config, *, out=None):
+    def fake_update(_config, *, out=None, err=None):
         calls.append(len(calls) + 1)
         if len(calls) == 1:
             raise UpdaterError("temporary failure")

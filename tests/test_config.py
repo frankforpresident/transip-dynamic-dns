@@ -169,3 +169,20 @@ def test_unreadable_private_key_file(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="Cannot read private key file"):
         load_config(cfg_path)
+
+
+def test_non_utf8_config_file(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_bytes(b"\xff\xfe\x00\x80")
+
+    with pytest.raises(ConfigError, match="not valid UTF-8"):
+        load_config(cfg_path)
+
+
+def test_non_utf8_private_key_file(tmp_path: Path) -> None:
+    key_path = tmp_path / "private.key"
+    key_path.write_bytes(b"\xff\xfe\x00\x80")
+    cfg_path = _write_config(tmp_path, _valid_raw_config(key_path))
+
+    with pytest.raises(ConfigError, match="not valid UTF-8"):
+        load_config(cfg_path)

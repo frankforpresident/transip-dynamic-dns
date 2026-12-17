@@ -67,6 +67,8 @@ def _load_private_key(key_path: str) -> str:
         content = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise ConfigError(f"Private key file not found: {key_path}") from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ConfigError(f"Private key file '{key_path}' is not valid UTF-8") from exc
     except OSError as exc:
         raise ConfigError(
             f"Cannot read private key file '{key_path}': {exc.strerror or exc}"
@@ -148,6 +150,8 @@ def load_config(config_path: str | Path) -> Config:
         raw_text = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise ConfigError(f"Config file not found: {config_path}") from exc
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ConfigError(f"Config file '{config_path}' is not valid UTF-8") from exc
     except OSError as exc:
         raise ConfigError(
             f"Cannot read config file '{config_path}': {exc.strerror or exc}"
